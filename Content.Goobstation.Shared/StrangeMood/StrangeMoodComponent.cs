@@ -21,7 +21,7 @@ public sealed partial class StrangeMoodComponent : Component
     public float Probability = 0.0005555555f; // 1/1800, average in 30 minutes
 
     /// <summary>
-    /// hallucination * multiplier + probability = actual probability for update
+    /// hallucination * multiplier + probability = actual probability for making strange mood active
     /// </summary>
     [DataField]
     public float HallucinationMultiplier = 0;
@@ -29,7 +29,7 @@ public sealed partial class StrangeMoodComponent : Component
     /// <summary>
     /// What prototype we consider as hallucinations
     /// </summary>
-    public ProtoID<EntityPrototype> HallucinationID = "StatusEffectSeeingRainbow";
+    public ProtoId<EntityPrototype> HallucinationID = "StatusEffectSeeingRainbow";
 
     /// <summary>
     /// How often we want to update
@@ -53,5 +53,11 @@ public sealed partial class StrangeMoodComponent : Component
     /// List of possible goals to make items when strange mood started
     /// </summary>
     [DataField(required: true)]
-    public ProtoId<WeightedRandomConstructionPrototype> ToMake;
+    public ProtoId<WeightedRandomConstructionPrototype> VariantsToMake;
+
+    /// <summary>
+    /// What recepie we want to make when strange mood is active
+    /// </summary>
+    [DataField]
+    public ProtoId<ConstructionPrototype>? ActiveToMake;
 }
