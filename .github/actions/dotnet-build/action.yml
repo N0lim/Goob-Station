@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+name: ".NET build with error capture"
+description: >-
+  Prepares the workspace (swap, checkout, RobustToolbox engine submodules),
+  restores and builds Content.IntegrationTests in DebugOpt, capturing the
+  build output to build-output.log in the workspace. The build step never
+  fails the caller: compiler errors are meant to be posted to the PR by a
+  follow-up step, not to fail CI.
+
+runs:
+  using: composite
+  steps:
+    - name: Enlarge swap
+      shell: bash
+      run: |
+        sudo swapoff -a
+        sudo rm -f /mnt/swapfile
+        sudo fallocate -l 12G /mnt/swapfile
+        sudo chmod 600 /mnt/swapfile
+        sudo mkswap /mnt/swapfile
+        sudo swapon /mnt/swapfile
+        free -h
+
+    - name: Checkout
+      uses: actions/checkout@v4.2.2
+
+    - name: Setup Submodule
+      shell: bash
+      run: git submodule update --init --recursive
+
+    - name: Pull engine updates
+      uses: space-wizards/submodule-dependency@v0.1.5
+
+    - name: Update Engine Submodules
+      shell: bash
+      run: |
+        cd RobustToolbox/
+        git submodule update --init --recursive
+
+    - name: Setup .NET Core
+      uses: actions/setup-dotnet@v6.0.0
+      with:
+        dotnet-version: 10.0.403
+
+    - name: Restore
+      shell: bash
+      run: dotnet restore Content.IntegrationTests/Content.IntegrationTests.csproj
+
+    - name: Build (capture errors)
+      shell: bash
+      run: |
+        set -o pipefail
+        dotnet build Content.IntegrationTests/Content.IntegrationTests.csproj \
+          --configuration DebugOpt --no-restore /m -clp:ErrorsOnly \
+          2>&1 | tee build-output.log || true

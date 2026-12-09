@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+'use strict';
+
+// Fork PRs: GITHUB_TOKEN is read-only and no secrets are passed, so we cannot
+// post reviews/comments. Fall back to workflow annotations, which are visible
+// on the run's Checks page.
+
+const MAX_ANNOTATIONS = 50;
+
+function postForkAnnotations(core, errors, otherErrors) {
+  let count = 0;
+  for (const err of errors) {
+    if (count++ >= MAX_ANNOTATIONS) {
+      core.warning('Too many errors to annotate — truncated.');
+      break;
+    }
+    core.error(`${err.code}: ${err.message}`, {
+      title: `Compiler error (${err.code})`,
+      file: err.path,
+      startLine: err.line,
+      endLine: err.line,
+    });
+  }
+  for (const e of otherErrors) {
+    core.error(`${e.code}: ${e.message}`, { title: `Build error (${e.code})` });
+  }
+  if (errors.length === 0 && otherErrors.length === 0) {
+    core.info('No compiler errors found.');
+  } else {
+    core.notice(
+      `${errors.length} compiler error(s), ${otherErrors.length} build error(s) — ` +
+      'see annotations on this run (reviews cannot be posted on fork PRs).');
+  }
+}
+
+module.exports = { postForkAnnotations };
