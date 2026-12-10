@@ -4,19 +4,23 @@
 
 // Parse Roslyn compiler diagnostics from a `dotnet build` log.
 // Format: path/to/File.cs(12,3): error CS0103: message [Project]
+//         path/to/File.cs(12,3): warning CS0168: message [Project]
 
-const FILE_ERR_RE = /^(.+?)\((\d+)(?:,(\d+))?\):\s*error\s+([A-Za-z]+\d+):\s*(.*?)(?:\s*\[[^\]]*\])?\s*$/;
+const FILE_DIAG_RE = /^(.+?)\((\d+)(?:,(\d+))?\):\s*(error|warning)\s+([A-Za-z]+\d+):\s*(.*?)(?:\s*\[[^\]]*\])?\s*$/;
 const ANY_ERR_RE = /(?:^|[\s:])error\s+([A-Za-z]+\d+):\s*(.*)$/;
 
 /**
  * @param {string} log full build log text
- * @returns {{ errors: Array<{path: string, line: number, col: number, code: string, message: string}>,
+ * @returns {{ errors: Array<{path: string, line: number, col: number, code: string, message: string, severity: string}>,
+ *             warnings: Array<{path: string, line: number, col: number, code: string, message: string, severity: string}>,
  *             otherErrors: Array<{code: string, message: string}> }}
  *   errors      - file-level CS/BC errors
+ *   warnings    - file-level compiler/analyzer warnings
  *   otherErrors - build-level errors not tied to a file (MSB, NU, ...)
  */
 function parseBuildLog(log) {
   const errors = [];
+  const warnings = [];
   const otherErrors = [];
   const seen = new Set();
   const seenOther = new Set();
@@ -24,22 +28,25 @@ function parseBuildLog(log) {
   for (const raw of log.split('\n')) {
     const line = raw.replace(/\s+$/, '');
 
-    const m = line.match(FILE_ERR_RE);
+    const m = line.match(FILE_DIAG_RE);
     if (m) {
-      const [, path, lineStr, colStr, code, message] = m;
-      const key = `${path}:${lineStr}:${colStr}:${code}:${message}`;
+      const [, path, lineStr, colStr, severity, code, message] = m;
+      const key = `${severity}:${path}:${lineStr}:${colStr}:${code}:${message}`;
       if (seen.has(key)) continue;
       seen.add(key);
 
       const entry = {
-        path: path.replace(/^\.\//, '').replace(/\\/g, '/'),
+        path: path.replace(/\\/g, '/').replace(/^\.\//, ''),
         line: parseInt(lineStr, 10),
         col: colStr ? parseInt(colStr, 10) : 1,
         code,
         message: message.trim(),
+        severity,
       };
 
-      if (code.startsWith('CS') || code.startsWith('BC')) {
+      if (severity === 'warning') {
+        warnings.push(entry);
+      } else if (code.startsWith('CS') || code.startsWith('BC')) {
         errors.push(entry);
       } else {
         otherErrors.push(entry);
@@ -59,7 +66,7 @@ function parseBuildLog(log) {
     }
   }
 
-  return { errors, otherErrors };
+  return { errors, warnings, otherErrors };
 }
 
 module.exports = { parseBuildLog };

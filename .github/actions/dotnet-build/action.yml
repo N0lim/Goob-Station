@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-name: ".NET build with error capture"
+name: ".NET build with error and warning capture"
 description: >-
   Prepares the workspace (swap, checkout, RobustToolbox engine submodules),
   restores and builds Content.IntegrationTests in DebugOpt, capturing the
   build output to build-output.log in the workspace. The build step never
-  fails the caller: compiler errors are meant to be posted to the PR by a
-  follow-up step, not to fail CI.
+  fails the caller: compiler errors and warnings are meant to be posted to
+  the PR by a follow-up step, not to fail CI.
 
 runs:
   using: composite
@@ -47,10 +47,13 @@ runs:
       shell: bash
       run: dotnet restore Content.IntegrationTests/Content.IntegrationTests.csproj
 
-    - name: Build (capture errors)
+    - name: Build (capture errors and warnings)
       shell: bash
       run: |
         set -o pipefail
+        # No -clp:ErrorsOnly here on purpose: the default (minimal) console
+        # verbosity prints errors AND warnings, which the compiler-review
+        # workflow posts back to the PR.
         dotnet build Content.IntegrationTests/Content.IntegrationTests.csproj \
-          --configuration DebugOpt --no-restore /m -clp:ErrorsOnly \
+          --configuration DebugOpt --no-restore /m \
           2>&1 | tee build-output.log || true

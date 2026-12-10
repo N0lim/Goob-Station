@@ -2,6 +2,9 @@
 
 'use strict';
 
+const { getFixHint } = require('./hints');
+const { getSuggestion } = require('./suggestions');
+
 // Which file:line pairs were added in this PR? Only lines on the "new" side
 // of the diff can receive inline review comments via the API.
 
@@ -49,23 +52,55 @@ async function fetchAddedLines(github, core, context, prNumber) {
   return diffLines;
 }
 
-// Split errors into inline review comments (on lines added by the PR) and
-// summary text (everywhere else). Multiple errors on the same file:line are
-// merged into a single inline comment.
-function splitErrors(errors, diffLines) {
+// Split diagnostics into inline review comments (on lines added by the PR) and
+// summary text (everywhere else). Multiple diagnostics on the same file:line
+// are merged into a single inline comment.
+//
+// Safety caps: a broken build can produce hundreds of diagnostics, and posting
+// every one as an inline comment is noisy and slow. The caller passes errors
+// before warnings, so the inline cap drops warnings first.
+
+const MAX_INLINE_COMMENTS = 100;
+const MAX_SUMMARY_WARNINGS = 40;
+
+// A GitHub suggestion block replaces the commented line with its contents;
+// an empty block deletes the line. Empty text must produce bare adjacent
+// fences — a blank line inside the block would be applied as a newline, not
+// a deletion.
+function suggestionBlock(text) {
+  return '```suggestion\n' + (text === '' ? '' : `${text}\n`) + '```';
+}
+
+/**
+ * @param {Array} diagnostics error and warning entries from parseBuildLog (errors first)
+ * @param {Set<string>} diffLines "path:line" pairs added by the PR
+ * @param {(path: string, lineNo: number) => (string|null)} [readSourceLine]
+ *   reads the checked-out source line; when given, diagnostics on lines with
+ *   a safe mechanical fix (the "unused" family) get a one-click suggestion
+ * @returns {{inlineComments: Array, summaryErrors: string[], summaryWarnings: string[],
+ *            truncatedInline: number}} truncatedInline - inline comments dropped by the cap
+ */
+function splitDiagnostics(diagnostics, diffLines, readSourceLine) {
   const inlineComments = [];
   const summaryErrors = [];
+  const summaryWarnings = [];
 
-  for (const err of errors) {
-    const key = `${err.path}:${err.line}`;
-    if (diffLines.has(key)) {
-      inlineComments.push({
-        path: err.path,
-        line: err.line,
-        body: `**${err.code}**: ${err.message}`,
-      });
+  for (const d of diagnostics) {
+    const isWarning = d.severity === 'warning';
+    const label = isWarning ? `**${d.code} (warning)**` : `**${d.code}**`;
+    const hint = getFixHint(d.code);
+    const prose = `${label}: ${d.message}` + (hint ? `\n\n> [!TIP]\n> ${hint}` : '');
+
+    if (diffLines.has(`${d.path}:${d.line}`)) {
+      // Suggestions only render inside review comments on diff lines, so
+      // summary items never carry them. null = prose hint only.
+      const suggestion = readSourceLine
+        ? getSuggestion(d, readSourceLine(d.path, d.line), readSourceLine(d.path, d.line - 1))
+        : null;
+      inlineComments.push({ path: d.path, line: d.line, code: d.code, prose, suggestion });
     } else {
-      summaryErrors.push(`- \`${err.path}:${err.line}\` **${err.code}**: ${err.message}`);
+      const text = `- \`${d.path}:${d.line}\` ${label}: ${d.message}` + (hint ? ` — 💡 ${hint}` : '');
+      (isWarning ? summaryWarnings : summaryErrors).push(text);
     }
   }
 
@@ -73,13 +108,47 @@ function splitErrors(errors, diffLines) {
   for (const c of inlineComments) {
     const k = `${c.path}:${c.line}`;
     if (inlineMap.has(k)) {
-      inlineMap.get(k).body += `\n${c.body}`;
+      const merged = inlineMap.get(k);
+      merged.codes.push(c.code);
+      // Blank line between bodies: a TIP blockquote would otherwise swallow
+      // the next comment via CommonMark lazy continuation.
+      merged.prose += `\n\n${c.prose}`;
+      // GitHub renders at most ONE suggestion block per comment — keep the
+      // first, drop later ones (their prose hint still shows).
+      if (merged.suggestion === null && c.suggestion !== null) {
+        merged.suggestion = c.suggestion;
+      }
     } else {
-      inlineMap.set(k, { ...c });
+      inlineMap.set(k, {
+        path: c.path,
+        line: c.line,
+        codes: [c.code],
+        prose: c.prose,
+        suggestion: c.suggestion,
+      });
     }
   }
 
-  return { inlineComments: [...inlineMap.values()], summaryErrors };
+  let merged = [...inlineMap.values()].map(c => ({
+    path: c.path,
+    line: c.line,
+    codes: c.codes,
+    body: c.suggestion === null ? c.prose : `${c.prose}\n\n${suggestionBlock(c.suggestion)}`,
+  }));
+  let truncatedInline = 0;
+  if (merged.length > MAX_INLINE_COMMENTS) {
+    truncatedInline = merged.length - MAX_INLINE_COMMENTS;
+    merged = merged.slice(0, MAX_INLINE_COMMENTS);
+  }
+
+  let warningsOut = summaryWarnings;
+  if (warningsOut.length > MAX_SUMMARY_WARNINGS) {
+    const extra = warningsOut.length - MAX_SUMMARY_WARNINGS;
+    warningsOut = warningsOut.slice(0, MAX_SUMMARY_WARNINGS);
+    warningsOut.push(`- ... and **${extra}** more warning(s) — see the build log of this run.`);
+  }
+
+  return { inlineComments: merged, summaryErrors, summaryWarnings: warningsOut, truncatedInline };
 }
 
-module.exports = { fetchAddedLines, splitErrors };
+module.exports = { fetchAddedLines, splitDiagnostics };

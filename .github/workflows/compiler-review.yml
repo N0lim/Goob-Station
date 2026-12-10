@@ -2,9 +2,11 @@
 
 name: "PR: Compiler Review"
 
-# Builds the PR and posts the compiler errors back to the PR as a review:
-#   - errors on lines added by the PR  -> inline review comments
-#   - errors elsewhere / build errors  -> summary comment
+# Builds the PR and posts the compiler diagnostics back to the PR as a review:
+#   - diagnostics on lines added by the PR  -> inline review comments
+#     (the "unused variable/field" family also gets a one-click GitHub
+#      "suggestion" block — an empty block that deletes the line on Apply)
+#   - everything else / build-level errors  -> summary comment
 # On PRs from forks the GITHUB_TOKEN is read-only (no secrets, no write
 # access), so we fall back to workflow annotations visible on the run page.
 # The build steps live in .github/actions/dotnet-build/ (composite action),
@@ -31,10 +33,10 @@ jobs:
     if: github.event.pull_request.draft == false
 
     steps:
-    - name: Build (capture errors)
+    - name: Build (capture errors and warnings)
       # Setup (swap, checkout, engine submodules) + restore + build with
-      # error capture live in .github/actions/dotnet-build/action.yml.
-      # The build never fails this job — errors are posted to the PR below.
+      # error/warning capture live in .github/actions/dotnet-build/action.yml.
+      # The build never fails this job — findings are posted to the PR below.
       uses: ./.github/actions/dotnet-build
 
     - name: Parse and post review

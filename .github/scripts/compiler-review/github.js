@@ -36,12 +36,12 @@ async function cleanupPreviousComments(github, core, context, prNumber, marker) 
 }
 
 /**
- * Post the result: an inline review when there are inline-able errors,
- * otherwise a plain summary comment. Does nothing when there are no errors.
+ * Post the result: an inline review when there are inline-able diagnostics,
+ * otherwise a plain summary comment. Does nothing when there are no findings.
  */
-async function postResult(github, core, context, prNumber, hasErrors, reviewBody, inlineComments) {
-  if (!hasErrors) {
-    core.info('No compiler errors — nothing to post.');
+async function postResult(github, core, context, prNumber, hasFindings, reviewBody, inlineComments) {
+  if (!hasFindings) {
+    core.info('No compiler errors or warnings — nothing to post.');
     return;
   }
 
@@ -61,7 +61,7 @@ async function postResult(github, core, context, prNumber, hasErrors, reviewBody
     });
     core.info(`Posted review with ${inlineComments.length} inline comment(s).`);
   } else {
-    // No inline-able errors — just a summary comment
+    // No inline-able diagnostics — just a summary comment
     await github.rest.issues.createComment({
       owner: context.repo.owner,
       repo: context.repo.repo,
