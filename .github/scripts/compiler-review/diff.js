@@ -9,6 +9,73 @@ const { getSuggestion } = require('./suggestions');
 // of the diff can receive inline review comments via the API.
 
 /**
+ * Parse one file's unified-diff patch (the `patch` field of a GitHub PR file,
+ * or the per-file part of `git diff` output) into "path:line" pairs for lines
+ * added on the new side.
+ * @param {string} filename repo-relative path of the file
+ * @param {string} patch unified diff text for that file
+ * @returns {Set<string>}
+ */
+function addedLinesFromPatch(filename, patch) {
+  const lines = new Set();
+  let newLineNo = 0;
+  let inHunk = false;
+  for (const pl of patch.split('\n')) {
+    if (pl.startsWith('@@')) {
+      // hunk header: @@ -oldStart,oldLen +newStart,newLen @@
+      const match = pl.match(/\+(\d+)/);
+      if (match) newLineNo = parseInt(match[1], 10);
+      inHunk = true;
+    } else if (!inHunk) {
+      continue; // skip diff/file metadata before the first hunk
+    } else if (pl.startsWith('+')) {
+      lines.add(`${filename}:${newLineNo}`);
+      newLineNo++;
+    } else if (pl.startsWith('-')) {
+      // deleted line — does not consume a new-file line number
+    } else {
+      newLineNo++; // context line
+    }
+  }
+  return lines;
+}
+
+/**
+ * Parse a full unified diff (e.g. `git diff origin/main...HEAD > pr.diff`,
+ * multiple files) into "path:line" pairs for added lines.
+ * @param {string} text full diff text
+ * @returns {Set<string>}
+ */
+function addedLinesFromUnifiedDiff(text) {
+  const all = new Set();
+  let currentFile = null;
+  let patchLines = [];
+
+  const flush = () => {
+    if (currentFile && patchLines.length > 0) {
+      for (const k of addedLinesFromPatch(currentFile, patchLines.join('\n'))) all.add(k);
+    }
+    patchLines = [];
+  };
+
+  for (const pl of text.split('\n')) {
+    if (pl.startsWith('diff --git ')) {
+      flush();
+      currentFile = null;
+    } else if (pl.startsWith('+++ ')) {
+      flush(); // new file metadata starts here
+      const f = pl.slice(4).trim();
+      // "/dev/null" = file deletion; git prefixes new-side paths with "b/"
+      currentFile = f === '/dev/null' ? null : f.replace(/^b\//, '');
+    } else if (currentFile) {
+      patchLines.push(pl);
+    }
+  }
+  flush();
+  return all;
+}
+
+/**
  * @returns {Promise<Set<string>>} "path:line" for lines added in this PR
  */
 async function fetchAddedLines(github, core, context, prNumber) {
@@ -25,25 +92,7 @@ async function fetchAddedLines(github, core, context, prNumber) {
 
     for (const f of files) {
       if (!f.patch) continue; // binary or too-large files have no patch
-      let newLineNo = 0;
-      let inHunk = false;
-      for (const pl of f.patch.split('\n')) {
-        if (pl.startsWith('@@')) {
-          // hunk header: @@ -oldStart,oldLen +newStart,newLen @@
-          const match = pl.match(/\+(\d+)/);
-          if (match) newLineNo = parseInt(match[1], 10);
-          inHunk = true;
-        } else if (!inHunk) {
-          continue; // skip diff/file metadata before the first hunk
-        } else if (pl.startsWith('+')) {
-          diffLines.add(`${f.filename}:${newLineNo}`);
-          newLineNo++;
-        } else if (pl.startsWith('-')) {
-          // deleted line — does not consume a new-file line number
-        } else {
-          newLineNo++; // context line
-        }
-      }
+      for (const k of addedLinesFromPatch(f.filename, f.patch)) diffLines.add(k);
     }
   } catch (e) {
     core.warning(`Could not fetch PR diff: ${e.message}`);
@@ -151,4 +200,4 @@ function splitDiagnostics(diagnostics, diffLines, readSourceLine) {
   return { inlineComments: merged, summaryErrors, summaryWarnings: warningsOut, truncatedInline };
 }
 
-module.exports = { fetchAddedLines, splitDiagnostics };
+module.exports = { fetchAddedLines, addedLinesFromPatch, addedLinesFromUnifiedDiff, splitDiagnostics };

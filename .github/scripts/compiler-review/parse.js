@@ -69,4 +69,22 @@ function parseBuildLog(log) {
   return { errors, warnings, otherErrors };
 }
 
-module.exports = { parseBuildLog };
+/**
+ * Make absolute diagnostic paths relative to the repository root, so they
+ * match the repo-relative paths of the PR diff. Build logs carry absolute
+ * paths (e.g. /home/runner/work/repo/repo/Content.Shared/Foo.cs on CI);
+ * paths that do not start with rootPrefix are left untouched.
+ *
+ * @param {Array<{path: string}>} diagnostics mutated in place
+ * @param {string} rootDir absolute repo/workspace root
+ * @returns {Array<{path: string}>} the same array
+ */
+function relativizePaths(diagnostics, rootDir) {
+  const prefix = rootDir.replace(/\\/g, '/').replace(/\/+$/, '') + '/';
+  for (const d of diagnostics) {
+    if (d.path.startsWith(prefix)) d.path = d.path.slice(prefix.length);
+  }
+  return diagnostics;
+}
+
+module.exports = { parseBuildLog, relativizePaths };

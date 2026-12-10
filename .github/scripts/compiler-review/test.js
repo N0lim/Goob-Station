@@ -8,10 +8,10 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 
-const { parseBuildLog } = require('./parse');
+const { parseBuildLog, relativizePaths } = require('./parse');
 const { getFixHint } = require('./hints');
 const { getSuggestion } = require('./suggestions');
-const { splitDiagnostics } = require('./diff');
+const { splitDiagnostics, addedLinesFromPatch, addedLinesFromUnifiedDiff } = require('./diff');
 const { MARKER, composeReport } = require('./report');
 
 // ---------- parse.js ----------
@@ -35,6 +35,18 @@ test('parseBuildLog buckets errors, warnings and build-level errors', () => {
   assert.equal(warnings[0].code, 'CS0168');
   assert.equal(warnings[0].message, "The variable 'x' is declared but never used");
   assert.ok(otherErrors.some(e => e.code === 'MSB3073'));
+});
+
+test('relativizePaths: strips the workspace root prefix, leaves foreign paths', () => {
+  const diags = [
+    { path: '/home/runner/work/repo/repo/Content.Shared/Foo.cs' },
+    { path: 'Content.Shared/Bar.cs' },
+    { path: '/elsewhere/Foo.cs' },
+  ];
+  relativizePaths(diags, '/home/runner/work/repo/repo');
+  assert.equal(diags[0].path, 'Content.Shared/Foo.cs');
+  assert.equal(diags[1].path, 'Content.Shared/Bar.cs');
+  assert.equal(diags[2].path, '/elsewhere/Foo.cs');
 });
 
 test('parseBuildLog deduplicates identical diagnostics', () => {
@@ -93,6 +105,9 @@ test('suggestion: simple assignment -> delete line; calls -> null', () => {
   assert.equal(getSuggestion(decl('CS0219', 'x'), 'x = 5;', null), '');
   assert.equal(getSuggestion(decl('CS0219', 'x'), 'x = Compute();', null), null);
   assert.equal(getSuggestion(decl('CS0219', 'x'), 'x = 5; y = 6;', null), null);
+  // CS0219 also fires for a declaration whose initializer is never read
+  assert.equal(getSuggestion(decl('CS0219', 'isRemoved'), 'var isRemoved = false;', null), '');
+  assert.equal(getSuggestion(decl('CS0219', 'x'), 'int x = Compute();', null), null);
 });
 
 test('suggestion: attribute above the line -> null (would be orphaned)', () => {
@@ -104,10 +119,89 @@ test('suggestion: attribute above the line -> null (would be orphaned)', () => {
   assert.equal(getSuggestion(decl('CS0414', '_speed'), 'private float _speed = 1f;', 'private int _other;'), '');
 });
 
+test('suggestion: attribute on the SAME line ([Dependency] field) -> delete is safe', () => {
+  // Deleting removes attribute and field together — nothing orphaned.
+  assert.equal(
+    getSuggestion(
+      decl('CS0414', 'ItemCougherSystem._net'),
+      '    [Dependency] private readonly INetManager _net = default!;',
+      '    [Dependency] private readonly IGameTiming _timing = default!;'
+    ),
+    ''
+  );
+});
+
 test('suggestion: unknown codes, missing name, unreadable line -> null', () => {
   assert.equal(getSuggestion({ code: 'CS0103', message: "The name 'x' does not exist" }, 'x = 5;', null), null);
   assert.equal(getSuggestion({ code: 'CS0168', message: 'no quoted name here' }, 'int unused = 5;', null), null);
   assert.equal(getSuggestion(decl('CS0168', 'unused'), null, null), null);
+});
+
+test('suggestion: qualified field name (Class.field) matches the simple identifier', () => {
+  // Roslyn quotes fields qualified: "The field 'PlayerController.movement' ..."
+  assert.equal(
+    getSuggestion(decl('CS0414', 'PlayerController.movement'), 'private Vector2 movement;', null),
+    ''
+  );
+  // a different identifier on the line must NOT match
+  assert.equal(
+    getSuggestion(decl('CS0414', 'PlayerController.movement'), 'private Vector2 velocity;', null),
+    null
+  );
+});
+
+// ---------- diff.js: diff parsing ----------
+
+test('addedLinesFromPatch: new-side numbering across hunks', () => {
+  const patch = [
+    '@@ -1,3 +1,4 @@',
+    ' context line',
+    '-old line',
+    '+added one',
+    '+added two',
+    ' another context',
+    '@@ -10,2 +11,2 @@',
+    '+second hunk add',
+    ' tail context',
+  ].join('\n');
+  const lines = addedLinesFromPatch('A.cs', patch);
+  assert.deepStrictEqual([...lines].sort(), ['A.cs:11', 'A.cs:2', 'A.cs:3']);
+});
+
+test('addedLinesFromUnifiedDiff: multi-file git diff, deletions and new files', () => {
+  const diff = [
+    'diff --git a/Foo.cs b/Foo.cs',
+    'index 1234567..89abcde 100644',
+    '--- a/Foo.cs',
+    '+++ b/Foo.cs',
+    '@@ -1,2 +1,3 @@',
+    ' unchanged',
+    '+new line one',
+    '+new line two',
+    'diff --git a/Gone.cs b/Gone.cs',
+    'deleted file mode 100644',
+    '--- a/Gone.cs',
+    '+++ /dev/null',
+    '@@ -1,2 +0,0 @@',
+    '-line a',
+    '-line b',
+    'diff --git a/New.cs b/New.cs',
+    'new file mode 100644',
+    '--- /dev/null',
+    '+++ b/New.cs',
+    '@@ -0,0 +1,2 @@',
+    '+fresh one',
+    '+fresh two',
+  ].join('\n');
+
+  const lines = addedLinesFromUnifiedDiff(diff);
+  assert.ok(lines.has('Foo.cs:2'));
+  assert.ok(lines.has('Foo.cs:3'));
+  assert.ok(lines.has('New.cs:1'));
+  assert.ok(lines.has('New.cs:2'));
+  // deleted files contribute nothing; metadata lines are never counted
+  assert.ok(![...lines].some(l => l.startsWith('Gone.cs')));
+  assert.equal(lines.size, 4);
 });
 
 // ---------- diff.js: splitDiagnostics ----------
@@ -197,4 +291,87 @@ test('composeReport smoke: marker, counts, sections', () => {
   assert.ok(body.startsWith(MARKER));
   assert.match(body, /\*\*1\*\* compiler error/);
   assert.match(body, /`A\.cs:1` — CS0103/);
+});
+
+// ---------- local-run.js: end-to-end ----------
+
+test('local-run.js: log + diff -> report with inline suggestion on stdout', () => {
+  const os = require('node:os');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { execFileSync } = require('node:child_process');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-local-'));
+  try {
+    // A real source file so the suggestion machinery can read line 4.
+    fs.writeFileSync(
+      path.join(dir, 'Foo.cs'),
+      'using System;\nclass Foo {\n    void M() {\n        int unused = 5;\n    }\n}\n'
+    );
+    fs.writeFileSync(
+      path.join(dir, 'build.log'),
+      [
+        'Foo.cs(4,13): warning CS0168: The variable \'unused\' is declared but never used [P]',
+        'Build FAILED.',
+      ].join('\n')
+    );
+    fs.writeFileSync(
+      path.join(dir, 'pr.diff'),
+      [
+        'diff --git a/Foo.cs b/Foo.cs',
+        '--- a/Foo.cs',
+        '+++ b/Foo.cs',
+        '@@ -1,4 +1,5 @@',
+        ' using System;',
+        ' class Foo {',
+        '     void M() {',
+        '+        int unused = 5;',
+        '     }',
+      ].join('\n')
+    );
+
+    const script = path.join(__dirname, 'local-run.js');
+    const out = execFileSync(process.execPath, [script, '--log', 'build.log', '--diff', 'pr.diff'], {
+      cwd: dir,
+      encoding: 'utf8',
+    });
+
+    // The diagnostic sits on an added line -> inline comment with a suggestion.
+    assert.match(out, /INLINE COMMENTS \(1\)/);
+    assert.match(out, /Foo\.cs:4/);
+    assert.match(out, /```suggestion\n```/); // empty block = delete the line
+    assert.match(out, /CS0168/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('local-run.js: --out writes report.md and inline files', () => {
+  const os = require('node:os');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { execFileSync } = require('node:child_process');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-local-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'A.cs'), 'class A {\n    int unused = 5;\n}\n');
+    fs.writeFileSync(
+      path.join(dir, 'build.log'),
+      'A.cs(2,9): warning CS0414: The field \'A.unused\' is assigned but its value is never used [P]\n'
+    );
+
+    const script = path.join(__dirname, 'local-run.js');
+    execFileSync(process.execPath, [script, '--log', 'build.log', '--all-added', '--out', 'out'], {
+      cwd: dir,
+      encoding: 'utf8',
+    });
+
+    const report = fs.readFileSync(path.join(dir, 'out', 'report.md'), 'utf8');
+    assert.match(report, /CS0414/);
+    const inlineFiles = fs.readdirSync(path.join(dir, 'out')).filter(f => f.startsWith('inline-'));
+    assert.equal(inlineFiles.length, 1);
+    assert.match(fs.readFileSync(path.join(dir, 'out', inlineFiles[0]), 'utf8'), /```suggestion/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

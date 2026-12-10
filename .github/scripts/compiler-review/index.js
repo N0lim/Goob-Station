@@ -15,32 +15,12 @@
 
 const fs = require('fs');
 
-const { parseBuildLog } = require('./parse');
+const { parseBuildLog, relativizePaths } = require('./parse');
 const { postForkAnnotations } = require('./annotations');
 const { fetchAddedLines, splitDiagnostics } = require('./diff');
+const { makeSourceLineReader } = require('./source-lines');
 const { MARKER, composeReport } = require('./report');
 const { cleanupPreviousComments, postResult } = require('./github');
-
-// Source lines for one-click suggestions: the workspace holds the checked-out
-// PR, so files can be read straight from disk (the compiler reports absolute
-// paths; repo-relative ones resolve against the workspace root). Anything
-// unreadable degrades gracefully to a prose hint — never guess a line.
-function makeSourceLineReader() {
-  const cache = new Map();
-  return function readSourceLine(path, lineNo) {
-    if (!cache.has(path)) {
-      try {
-        cache.set(path, fs.readFileSync(path, 'utf8').split(/\r?\n/));
-      } catch (e) {
-        cache.set(path, null);
-      }
-    }
-    const lines = cache.get(path);
-    if (!lines) return null;
-    const line = lines[lineNo - 1];
-    return typeof line === 'string' ? line : null;
-  };
-}
 
 async function run({ github, context, core }) {
   // 1. Read the build log produced by the "Build (capture errors and warnings)" step.
@@ -52,8 +32,11 @@ async function run({ github, context, core }) {
     return;
   }
 
-  // 2. Parse compiler diagnostics (errors and warnings).
+  // 2. Parse compiler diagnostics (errors and warnings). The log carries
+  //    absolute runner paths; the PR diff is repo-relative, so relativize
+  //    before matching added lines.
   const { errors, warnings, otherErrors } = parseBuildLog(log);
+  relativizePaths([...errors, ...warnings], process.cwd());
 
   // 3. Fork PRs: GITHUB_TOKEN is read-only, fall back to annotations.
   const headRepo = context.payload.pull_request.head.repo;

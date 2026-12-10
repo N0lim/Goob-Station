@@ -13,7 +13,8 @@
 // worse than prose:
 //
 //   * the code must be CS0168/CS0169/CS0414 (declaration unused) or CS0219
-//     (assignment unused) — removing the line IS the fix;
+//     (value assigned but never read — reassignment or declaration with an
+//     unused initializer) — removing the line IS the fix;
 //   * the line must be a single simple declaration/assignment statement:
 //     no braces, no calls/casts in the initializer or RHS (side effects),
 //     no multi-declaration commas (`int x = 1, y = 2;`), the name occurs
@@ -32,10 +33,13 @@ function escapeRe(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** Diagnostic messages quote the symbol name: "The variable 'foo' is ...". */
+/** Diagnostic messages quote the symbol name: "The variable 'foo' is ...".
+ *  Field warnings quote a qualified name ("The field 'Foo.bar' is ..."), so
+ *  the last dotted segment is the identifier that appears on the source line.
+ *  A mismatch simply fails the shape checks below — never a wrong fix. */
 function extractName(message) {
   const m = String(message).match(/'([^']+)'/);
-  return m ? m[1] : null;
+  return m ? m[1].split('.').pop() : null;
 }
 
 /** True when a comma sits outside (), [], <> — i.e. not inside generics/args. */
@@ -84,7 +88,10 @@ function countWordOccurrences(text, name) {
 
 /** Single simple declaration: [modifiers] type name [= simple-init]; */
 function isSimpleDeclaration(name, line) {
-  const t = line.trim();
+  let t = line.trim();
+  // An attribute sharing the line ([Dependency] private readonly IFoo _foo;)
+  // is deleted together with the field — strip it before the shape checks.
+  t = t.replace(/^\[[^\]]*\]\s*/, '');
   if (!t.endsWith(';') || /[{}]/.test(t)) return false;
   if (countWordOccurrences(t, name) !== 1) return false;
 
@@ -142,12 +149,23 @@ function getSuggestion(diagnostic, sourceLine, prevSourceLine) {
   const name = extractName(message);
   if (!name) return null;
 
-  // An attribute directly above the declaration (e.g. [DataField("speed")])
-  // would be orphaned by deleting the line — prose hint only.
-  if (prevSourceLine && /^\s*\[/.test(prevSourceLine)) return null;
+  // An attribute on its OWN line directly above the declaration (e.g.
+  // [DataField("speed")]) would be orphaned by deleting the line — prose
+  // hint only. When the attribute shares the line (the common
+  // `[Dependency] private readonly IFoo _foo = default!;` shape), deleting
+  // removes attribute and field together — nothing is orphaned.
+  if (prevSourceLine && /^\s*\[/.test(prevSourceLine) && !/^\s*\[/.test(sourceLine)) return null;
 
-  const ok = isDecl ? isSimpleDeclaration(name, sourceLine)
-                    : isSimpleAssignment(name, sourceLine);
+  let ok;
+  if (isDecl) {
+    ok = isSimpleDeclaration(name, sourceLine);
+  } else {
+    // CS0219 fires for both a reassignment (`x = 1;`) and a declaration
+    // whose initializer is never read (`var x = 1;` / `int x = 1;`) — in
+    // both cases deleting the line is the fix, so accept either shape.
+    ok = isSimpleAssignment(name, sourceLine)
+      || isSimpleDeclaration(name, sourceLine);
+  }
   return ok ? DELETE_LINE : null;
 }
 
