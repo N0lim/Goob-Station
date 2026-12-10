@@ -12,20 +12,26 @@
 // source line passes strict shape checks, because a wrong one-click fix is
 // worse than prose:
 //
-//   * the code must be CS0168/CS0169/CS0414 (declaration unused) or CS0219
+//   * the code must be CS0168/CS0169/CS0414 (declaration unused), CS0219
 //     (value assigned but never read — reassignment or declaration with an
-//     unused initializer) — removing the line IS the fix;
+//     unused initializer) or CS0105 (duplicate using directive) — removing
+//     the line IS the fix in every case;
 //   * the line must be a single simple declaration/assignment statement:
 //     no braces, no calls/casts in the initializer or RHS (side effects),
 //     no multi-declaration commas (`int x = 1, y = 2;`), the name occurs
 //     exactly once, and no attribute directly above the line (deleting it
-//     would orphan the attribute, e.g. [DataField] on a field);
+//     would orphan the attribute, e.g. [DataField] on a field). For CS0105
+//     the line must be a single using directive (plain, static or alias);
 //   * anything else falls back to the prose [!TIP] hint from hints.js.
 
 const DELETE_LINE = ''; // an empty suggestion block == "delete this line"
 
 const DECLARATION_CODES = new Set(['CS0168', 'CS0169', 'CS0414']);
 const ASSIGNMENT_CODES = new Set(['CS0219']);
+
+// Codes where deleting the flagged line is always the fix: the namespace stays
+// imported by the earlier directive, so the duplicate is pure noise.
+const USING_CODES = new Set(['CS0105']);
 
 const MODIFIERS = 'public|private|protected|internal|static|readonly|const|new|override|virtual|volatile|unsafe|extern|partial|sealed|async';
 
@@ -86,6 +92,12 @@ function countWordOccurrences(text, name) {
   return (text.match(re) || []).length;
 }
 
+/** A single using directive on one line: `using X.Y;`, `using static X.Y;`,
+ *  or an alias `using A = X.Y;`. Trailing comments / extra text fail the shape. */
+function isUsingDirective(line) {
+  return /^\s*using\s+(?:static\s+)?[\w.]+(?:\s*=\s*[\w.]+)?;\s*$/.test(line);
+}
+
 /** Single simple declaration: [modifiers] type name [= simple-init]; */
 function isSimpleDeclaration(name, line) {
   let t = line.trim();
@@ -142,6 +154,15 @@ function getSuggestion(diagnostic, sourceLine, prevSourceLine) {
   if (typeof sourceLine !== 'string') return null;
 
   const { code, message } = diagnostic;
+
+  // CS0105: duplicate using directive. The earlier directive still imports the
+  // namespace, so deleting the flagged line is always safe. No name matching
+  // needed — the diagnostic points at this exact line, and usings never carry
+  // attributes, so the attribute guard below does not apply.
+  if (USING_CODES.has(code)) {
+    return isUsingDirective(sourceLine) ? DELETE_LINE : null;
+  }
+
   const isDecl = DECLARATION_CODES.has(code);
   const isAssign = ASSIGNMENT_CODES.has(code);
   if (!isDecl && !isAssign) return null;

@@ -150,6 +150,23 @@ test('suggestion: qualified field name (Class.field) matches the simple identifi
   );
 });
 
+test('suggestion: duplicate using (CS0105) -> delete line', () => {
+  const dup = (ns) => ({
+    code: 'CS0105',
+    message: `The using directive for '${ns}' appeared previously in this namespace`,
+  });
+  // plain, static and alias usings are all safe to delete when duplicated
+  assert.equal(getSuggestion(dup('System.Linq'), 'using System.Linq;', null), '');
+  assert.equal(getSuggestion(dup('System.Math'), 'using static System.Math;', null), '');
+  assert.equal(getSuggestion(dup('System.Int32'), 'using Int = System.Int32;', null), '');
+  // indented using (inside a namespace block)
+  assert.equal(getSuggestion(dup('System.Linq'), '    using System.Linq;', null), '');
+  // non-using line, trailing comment, two statements -> null (prose fallback)
+  assert.equal(getSuggestion(dup('System.Linq'), 'int x = 5;', null), null);
+  assert.equal(getSuggestion(dup('System.Linq'), 'using System.Linq; // comment', null), null);
+  assert.equal(getSuggestion(dup('System.Linq'), 'using System.Linq; using Foo;', null), null);
+});
+
 // ---------- diff.js: diff parsing ----------
 
 test('addedLinesFromPatch: new-side numbering across hunks', () => {

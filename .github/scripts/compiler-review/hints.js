@@ -11,6 +11,7 @@ const FIX_HINTS = {
   CS0219: 'The variable is assigned but never used — remove the assignment or use the value.',
   CS0414: 'The field is assigned but never used — remove it or use it.',
   CS0169: 'The field is never used — remove it or use it.',
+  CS0105: 'This using directive duplicates an earlier one — remove this line.',
   CS0649: 'The field is never assigned — initialize it in the constructor or at declaration.',
   CS0162: 'Unreachable code — remove the statements after the unconditional return/break/throw.',
   CS1998: 'This async method has no await — remove `async` or await something meaningful.',
