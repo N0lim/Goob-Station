@@ -13,6 +13,7 @@ const { getFixHint } = require('./hints');
 const { getSuggestion } = require('./suggestions');
 const { splitDiagnostics, addedLinesFromPatch, addedLinesFromUnifiedDiff } = require('./diff');
 const { MARKER, composeReport } = require('./report');
+const { parseSarif, sarifFixReplacement } = require('./fixes');
 
 // ---------- parse.js ----------
 
@@ -391,4 +392,113 @@ test('local-run.js: --out writes report.md and inline files', () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// ---------- goal: suggestions are not limited to C# compiler codes ----------
+// Any proposed change counts, like the VSCodium lightbulb: a fix of ANY ruleId
+// (not just CS/BC) is inline-eligible, and deletion-only fixes count too.
+
+test('parseBuildLog: a file-level error of ANY code counts (not just CS/BC)', () => {
+  const log = [
+    'Program.cs(3,5): error CA1001: Type owns disposable fields but does not dispose [P]',
+    'Build FAILED.',
+  ].join('\n');
+  const { errors, warnings, otherErrors } = parseBuildLog(log);
+  // A file-qualified analyzer error is inline-eligible like a compiler error.
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].code, 'CA1001');
+  assert.equal(errors[0].severity, 'error');
+  assert.equal(otherErrors.length, 0); // not shunted to the build-level bucket
+  assert.equal(warnings.length, 0);
+});
+
+test('parseSarif: an analyzer error of ANY code counts in errors and keeps its fix', () => {
+  const sarif = JSON.stringify({
+    runs: [{
+      tool: { driver: { rules: [] } },
+      results: [{
+        ruleId: 'CA1001',
+        level: 'error',
+        message: { text: 'Type owns disposable fields but does not dispose' },
+        locations: [{
+          physicalLocation: {
+            artifactLocation: { uri: 'file:///repo/Program.cs' },
+            region: { startLine: 3, startColumn: 5 },
+          },
+        }],
+        fixes: [{
+          description: 'Dispose the field',
+          artifactChanges: [{
+            artifactLocation: { uri: 'file:///repo/Program.cs' },
+            replacements: [{
+              deletedRegion: { startLine: 3, startColumn: 5, endLine: 3, endColumn: 20 },
+              insertedContent: { text: 'Dispose()' },
+            }],
+          }],
+        }],
+      }],
+    }],
+  });
+  const { errors, warnings, otherErrors } = parseSarif(sarif);
+  assert.equal(errors.length, 1);
+  assert.equal(warnings.length, 0);
+  assert.equal(otherErrors.length, 0);
+  assert.equal(errors[0].code, 'CA1001');
+  assert.ok(Array.isArray(errors[0].fixes) && errors[0].fixes.length === 1);
+  assert.equal(errors[0].fixes[0].insertedString, 'Dispose()');
+});
+
+test('parseSarif + sarifFixReplacement: a deletion-only fix counts as a line deletion', () => {
+  // A lightbulb "remove" fix carries a deletedRegion but no insertedContent.
+  const sarif = JSON.stringify({
+    runs: [{
+      tool: { driver: { rules: [] } },
+      results: [{
+        ruleId: 'IDE0051',
+        level: 'warning',
+        message: { text: 'Remove unused method' },
+        locations: [{
+          physicalLocation: {
+            artifactLocation: { uri: 'file:///repo/A.cs' },
+            region: { startLine: 2, startColumn: 1 },
+          },
+        }],
+        fixes: [{
+          description: 'Remove unused method',
+          artifactChanges: [{
+            artifactLocation: { uri: 'file:///repo/A.cs' },
+            replacements: [{
+              deletedRegion: { startLine: 2, startColumn: 1, endLine: 2, endColumn: null },
+            }],
+          }],
+        }],
+      }],
+    }],
+  });
+  const { warnings } = parseSarif(sarif);
+  assert.equal(warnings.length, 1);
+  const entry = warnings[0];
+  assert.ok(Array.isArray(entry.fixes) && entry.fixes.length === 1);
+  assert.equal(entry.fixes[0].insertedString, null); // deletion-only is kept, not skipped
+  // Whole-line deletion-only fix maps to an empty replacement (line removed).
+  const replacement = sarifFixReplacement(entry.fixes[0], entry, 'void Unused() { }');
+  assert.equal(replacement, '');
+});
+
+test('splitDiagnostics: a SARIF fix on a non-compiler code renders a suggestion block', () => {
+  // End-to-end: a proposed change of ANY ruleId renders like the IDE lightbulb.
+  const diags = [{
+    path: 'A.cs', line: 1, col: 1, code: 'CA1001', message: 'Dispose the field', severity: 'error',
+    fixes: [{
+      file: 'A.cs',
+      region: { startLine: 1, startColumn: 1, endLine: 1, endColumn: null },
+      insertedString: 'Disposed();',
+      description: 'Dispose the field',
+    }],
+  }];
+  const read = (path, n) => (path === 'A.cs' && n === 1 ? 'Old line' : null);
+  const { inlineComments } = splitDiagnostics(diags, new Set(['A.cs:1']), read);
+  assert.equal(inlineComments.length, 1);
+  assert.match(inlineComments[0].body, /```suggestion/);
+  assert.match(inlineComments[0].body, /Disposed\(\);/);
 });

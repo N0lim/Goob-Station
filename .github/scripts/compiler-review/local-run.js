@@ -13,7 +13,8 @@
 //   node .github/scripts/compiler-review/local-run.js [options]
 //
 // Options:
-//   --log <file>    build log to parse                (default: build-output.log)
+//   --log <file>    build log to parse                (default: build-output.log, optional when --sarif is given)
+//   --sarif <file>  SARIF file to merge in (analyzer-proposed fixes, any ruleId)
 //   --diff <file>   unified diff of the change        (e.g. git diff origin/main...HEAD > pr.diff)
 //                   only diagnostics on added lines become inline comments
 //   --all-added     treat every diagnostic line as added (force inline mode without a diff)
@@ -30,24 +31,26 @@ const fs = require('fs');
 const path = require('path');
 
 const { parseBuildLog, relativizePaths } = require('./parse');
+const { parseSarif } = require('./fixes');
 const { addedLinesFromUnifiedDiff, splitDiagnostics } = require('./diff');
 const { makeSourceLineReader } = require('./source-lines');
 const { composeReport } = require('./report');
 
 function usage() {
-  console.log(`Usage: node local-run.js [--log <file>] [--diff <file>] [--all-added] [--out <dir>]
+  console.log(`Usage: node local-run.js [--log <file>] [--sarif <file>] [--diff <file>] [--all-added] [--out <dir>]
 
-  --log <file>    build log to parse                (default: build-output.log)
+  --log <file>    build log to parse                (default: build-output.log, optional when --sarif is given)
+  --sarif <file>  SARIF file to merge in (analyzer-proposed fixes, any ruleId)
   --diff <file>   unified diff (git diff output); only added lines get inline comments
   --all-added     treat every diagnostic line as added (inline mode without a diff)
   --out <dir>     write report.md + inline-NNN.md to a directory instead of stdout`);
 }
 
 function parseArgs(argv) {
-  const opts = { log: 'build-output.log', diff: null, allAdded: false, out: null };
+  const opts = { log: 'build-output.log', sarif: null, diff: null, allAdded: false, out: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--log' || a === '--diff' || a === '--out') {
+    if (a === '--log' || a === '--sarif' || a === '--diff' || a === '--out') {
       const val = argv[++i];
       if (val === undefined) {
         console.error(`${a} requires a value`);
@@ -80,11 +83,41 @@ function readFileOrExit(file, what) {
 function main() {
   const opts = parseArgs(process.argv.slice(2));
 
-  const log = readFileOrExit(opts.log, 'build log');
-  const { errors, warnings, otherErrors } = parseBuildLog(log);
-  // The log carries absolute paths (e.g. /workspace/...); the diff is
-  // repo-relative. Relativize so added-line matching works.
-  relativizePaths([...errors, ...warnings], process.cwd());
+  // The log is optional when a SARIF file is provided (SARIF carries its own
+  // diagnostics). Without either, there is nothing to parse.
+  let errors = [];
+  let warnings = [];
+  let otherErrors = [];
+  let logSource = opts.log;
+
+  if (fs.existsSync(opts.log)) {
+    const log = readFileOrExit(opts.log, 'build log');
+    const parsed = parseBuildLog(log);
+    errors = parsed.errors;
+    warnings = parsed.warnings;
+    otherErrors = parsed.otherErrors;
+    // The log carries absolute paths (e.g. /workspace/...); the diff is
+    // repo-relative. Relativize so added-line matching works.
+    relativizePaths([...errors, ...warnings], process.cwd());
+  } else if (!opts.sarif) {
+    console.error(`Cannot read build log '${opts.log}' — provide --log or --sarif`);
+    process.exit(1);
+  } else {
+    logSource = '(no build log — SARIF only)';
+  }
+
+  // Merge SARIF if provided (analyzer-proposed fixes, any ruleId).
+  if (opts.sarif) {
+    const sarifText = readFileOrExit(opts.sarif, 'SARIF file');
+    const { errors: sErrors, warnings: sWarnings, otherErrors: sOther, sarifError } = parseSarif(sarifText, process.cwd());
+    if (sarifError) {
+      console.error(`Failed to parse SARIF '${opts.sarif}': ${sarifError}`);
+      process.exit(1);
+    }
+    errors.push(...sErrors);
+    warnings.push(...sWarnings);
+    otherErrors.push(...sOther);
+  }
 
   // Which file:line pairs count as "added"? Locally there is no PR, so the
   // caller supplies a diff (git diff output) or forces all-added mode.
@@ -109,7 +142,7 @@ function main() {
 
   // ---- Output ----
   const lines = [];
-  lines.push(`Parsed from ${opts.log}: ${errors.length} error(s), ${warnings.length} warning(s), ${otherErrors.length} build-level error(s).`);
+  lines.push(`Parsed from ${logSource}: ${errors.length} error(s), ${warnings.length} warning(s), ${otherErrors.length} build-level error(s).`);
   lines.push(`Added lines: ${diffLines.size} file:line pair(s) from ${diffSource}.`);
   if (truncatedInline > 0) lines.push(`NOTE: ${truncatedInline} inline comment(s) dropped by the safety cap.`);
   lines.push('');
@@ -137,7 +170,7 @@ function main() {
     fs.writeFileSync(path.join(opts.out, 'report.md'), report);
     inlineComments.forEach((c, i) => {
       const name = `inline-${String(i + 1).padStart(3, '0')}-${c.path.replace(/[^\w.-]+/g, '_')}:${c.line}.md`;
-      fs.writeFileSync(path.join(opts.out, name), c.body);
+      fs.writeFileSync(path.join(opts.out, name), c.body + '\n');
     });
     console.log(output.split('=== REPORT')[0].trimEnd());
     console.log(`\nWrote report.md + ${inlineComments.length} inline file(s) to '${opts.out}'.`);

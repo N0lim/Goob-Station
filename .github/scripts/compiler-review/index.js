@@ -16,6 +16,7 @@
 const fs = require('fs');
 
 const { parseBuildLog, relativizePaths } = require('./parse');
+const { parseSarif } = require('./fixes');
 const { postForkAnnotations } = require('./annotations');
 const { fetchAddedLines, splitDiagnostics } = require('./diff');
 const { makeSourceLineReader } = require('./source-lines');
@@ -38,6 +39,26 @@ async function run({ github, context, core }) {
   const { errors, warnings, otherErrors } = parseBuildLog(log);
   relativizePaths([...errors, ...warnings], process.cwd());
 
+  // 2b. Merge in SARIF diagnostics if a SARIF file exists (analyzer-proposed
+  //     fixes, ANY ruleId). SARIF is the same "proposed changes" channel the
+  //     IDE lightbulb (VSCodium) consumes — any fix counts, not just compiler
+  //     codes.
+  const sarifFiles = ['build-output.sarif', 'build.sarif', 'diagnostics.sarif'];
+  for (const sf of sarifFiles) {
+    try {
+      const sarifText = fs.readFileSync(sf, 'utf8');
+      const { errors: sErrors, warnings: sWarnings, otherErrors: sOther } = parseSarif(sarifText, process.cwd());
+      if (sErrors.length > 0 || sWarnings.length > 0 || sOther.length > 0) {
+        errors.push(...sErrors);
+        warnings.push(...sWarnings);
+        otherErrors.push(...sOther);
+        core.info(`Merged ${sErrors.length + sWarnings.length} diagnostic(s) from SARIF '${sf}'.`);
+      }
+    } catch (e) {
+      // SARIF file not found — skip silently
+    }
+  }
+
   // 3. Fork PRs: GITHUB_TOKEN is read-only, fall back to annotations.
   const headRepo = context.payload.pull_request.head.repo;
   const isFork = !headRepo || headRepo.full_name !== `${context.repo.owner}/${context.repo.repo}`;
@@ -53,8 +74,9 @@ async function run({ github, context, core }) {
 
   // 5. Split diagnostics: inline (on added lines) vs summary (everywhere else).
   //    Errors go first so they survive the inline cap when a build is noisy.
-  //    The source-line reader enables one-click suggestion blocks for the
-  //    "unused" diagnostics whose fix is a safe line deletion.
+  //    The source-line reader enables one-click suggestion blocks for any
+  //    diagnostic with a proposed fix (SARIF fixes[] or code-agnostic compiler
+  //    message heuristics).
   const { inlineComments, summaryErrors, summaryWarnings, truncatedInline } =
     splitDiagnostics([...errors, ...warnings], diffLines, makeSourceLineReader());
   if (truncatedInline > 0) {

@@ -3,7 +3,7 @@
 'use strict';
 
 const { getFixHint } = require('./hints');
-const { getSuggestion } = require('./suggestions');
+const { getCompilerFixes, sarifFixReplacement } = require('./fixes');
 
 // Which file:line pairs were added in this PR? Only lines on the "new" side
 // of the diff can receive inline review comments via the API.
@@ -121,11 +121,11 @@ function suggestionBlock(text) {
 }
 
 /**
- * @param {Array} diagnostics error and warning entries from parseBuildLog (errors first)
+ * @param {Array} diagnostics error and warning entries (parseBuildLog or parseSarif output)
  * @param {Set<string>} diffLines "path:line" pairs added by the PR
  * @param {(path: string, lineNo: number) => (string|null)} [readSourceLine]
- *   reads the checked-out source line; when given, diagnostics on lines with
- *   a safe mechanical fix (the "unused" family) get a one-click suggestion
+ *   reads the checked-out source line; when given, diagnostics with a proposed
+ *   fix get a suggestion block
  * @returns {{inlineComments: Array, summaryErrors: string[], summaryWarnings: string[],
  *            truncatedInline: number}} truncatedInline - inline comments dropped by the cap
  */
@@ -141,12 +141,27 @@ function splitDiagnostics(diagnostics, diffLines, readSourceLine) {
     const prose = `${label}: ${d.message}` + (hint ? `\n\n> [!TIP]\n> ${hint}` : '');
 
     if (diffLines.has(`${d.path}:${d.line}`)) {
-      // Suggestions only render inside review comments on diff lines, so
-      // summary items never carry them. null = prose hint only.
-      const suggestion = readSourceLine
-        ? getSuggestion(d, readSourceLine(d.path, d.line), readSourceLine(d.path, d.line - 1))
-        : null;
-      inlineComments.push({ path: d.path, line: d.line, code: d.code, prose, suggestion });
+      // Any proposed change counts — the same candidate set the IDE lightbulb
+      // (VSCodium) offers, for ANY ruleId:
+      //   - SARIF diagnostics carry `fixes[]` (analyzer-proposed, exact regions);
+      //   - compiler messages fall back to code-agnostic message-derived candidates.
+      // GitHub renders only ONE suggestion block per comment, so the whole
+      // candidate set is collected and rendered below:
+      //   1 candidate  -> suggestion block (one-click fix, GitHub apply)
+      //   N>1          -> numbered list of candidates (human picks)
+      let candidates = [];
+      if (Array.isArray(d.fixes) && d.fixes.length > 0) {
+        const sourceLine = readSourceLine ? readSourceLine(d.path, d.line) : undefined;
+        candidates = d.fixes.map((f) => {
+          const replacement = sarifFixReplacement(f, d, sourceLine);
+          return replacement !== null ? { replacement, description: f.description } : { replacement: null, description: f.description };
+        });
+      } else {
+        const sourceLine = readSourceLine ? readSourceLine(d.path, d.line) : undefined;
+        const prevLine = readSourceLine ? readSourceLine(d.path, d.line - 1) : undefined;
+        candidates = getCompilerFixes(d, sourceLine, prevLine);
+      }
+      inlineComments.push({ path: d.path, line: d.line, code: d.code, prose, candidates });
     } else {
       const text = `- \`${d.path}:${d.line}\` ${label}: ${d.message}` + (hint ? ` — 💡 ${hint}` : '');
       (isWarning ? summaryWarnings : summaryErrors).push(text);
@@ -162,18 +177,14 @@ function splitDiagnostics(diagnostics, diffLines, readSourceLine) {
       // Blank line between bodies: a TIP blockquote would otherwise swallow
       // the next comment via CommonMark lazy continuation.
       merged.prose += `\n\n${c.prose}`;
-      // GitHub renders at most ONE suggestion block per comment — keep the
-      // first, drop later ones (their prose hint still shows).
-      if (merged.suggestion === null && c.suggestion !== null) {
-        merged.suggestion = c.suggestion;
-      }
+      for (const cand of c.candidates) addCandidateUnique(merged.candidates, cand);
     } else {
       inlineMap.set(k, {
         path: c.path,
         line: c.line,
         codes: [c.code],
         prose: c.prose,
-        suggestion: c.suggestion,
+        candidates: c.candidates.slice(),
       });
     }
   }
@@ -182,7 +193,7 @@ function splitDiagnostics(diagnostics, diffLines, readSourceLine) {
     path: c.path,
     line: c.line,
     codes: c.codes,
-    body: c.suggestion === null ? c.prose : `${c.prose}\n\n${suggestionBlock(c.suggestion)}`,
+    body: renderProseWithCandidates(c.prose, c.candidates),
   }));
   let truncatedInline = 0;
   if (merged.length > MAX_INLINE_COMMENTS) {
@@ -200,4 +211,35 @@ function splitDiagnostics(diagnostics, diffLines, readSourceLine) {
   return { inlineComments: merged, summaryErrors, summaryWarnings: warningsOut, truncatedInline };
 }
 
-module.exports = { fetchAddedLines, addedLinesFromPatch, addedLinesFromUnifiedDiff, splitDiagnostics };
+/** Collect candidates, dropping exact duplicates (same replacement / same description). */
+function addCandidateUnique(list, cand) {
+  if (cand.replacement !== null && cand.replacement !== undefined) {
+    if (!list.some((x) => x.replacement === cand.replacement)) list.push(cand);
+  } else if (!list.some((x) => x.replacement === null && x.description === cand.description)) {
+    list.push(cand);
+  }
+}
+
+/**
+ * Render prose + candidates per the kanban rule:
+ *   exactly 1 candidate (computable)  -> suggestion block (GitHub one-click apply)
+ *   exactly 1 candidate (not computable) -> prose line "Proposed fix: <desc>"
+ *   N>1 candidates -> numbered list (human picks; GitHub renders one block only)
+ */
+function renderProseWithCandidates(prose, candidates) {
+  const list = candidates || [];
+  if (list.length === 1) {
+    const c = list[0];
+    if (c.replacement !== null && c.replacement !== undefined) {
+      return `${prose}\n\n${suggestionBlock(c.replacement)}`;
+    }
+    return `${prose}\n\n**Proposed fix:** ${c.description}`;
+  }
+  if (list.length > 1) {
+    const items = list.map((c, i) => `${i + 1}. ${c.description}`).join('\n');
+    return `${prose}\n\n**Proposed fixes:**\n${items}`;
+  }
+  return prose;
+}
+
+module.exports = { fetchAddedLines, addedLinesFromPatch, addedLinesFromUnifiedDiff, splitDiagnostics, suggestionBlock, renderProseWithCandidates };

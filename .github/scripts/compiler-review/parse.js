@@ -14,8 +14,8 @@ const ANY_ERR_RE = /(?:^|[\s:])error\s+([A-Za-z]+\d+):\s*(.*)$/;
  * @returns {{ errors: Array<{path: string, line: number, col: number, code: string, message: string, severity: string}>,
  *             warnings: Array<{path: string, line: number, col: number, code: string, message: string, severity: string}>,
  *             otherErrors: Array<{code: string, message: string}> }}
- *   errors      - file-level CS/BC errors
- *   warnings    - file-level compiler/analyzer warnings
+ *   errors      - file-level errors of ANY code (not just CS/BC)
+ *   warnings    - file-level compiler/analyzer warnings of any code
  *   otherErrors - build-level errors not tied to a file (MSB, NU, ...)
  */
 function parseBuildLog(log) {
@@ -46,10 +46,10 @@ function parseBuildLog(log) {
 
       if (severity === 'warning') {
         warnings.push(entry);
-      } else if (code.startsWith('CS') || code.startsWith('BC')) {
-        errors.push(entry);
       } else {
-        otherErrors.push(entry);
+        // Any file-level error counts — not just C# compiler codes (CS/BC).
+        // A file-qualified diagnostic of ANY code is inline-eligible like the rest.
+        errors.push(entry);
       }
       continue;
     }
