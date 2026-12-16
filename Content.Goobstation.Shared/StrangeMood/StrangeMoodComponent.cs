@@ -1,10 +1,16 @@
-using Robust.Shared.Prototypes;
 using Content.Shared.Construction.Prototypes;
 using Content.Shared.Random;
-using Robust.Shared.Serialization.TypeSerializers.Implementations.Custom.Prototype.Dictionary;
+using Robust.Shared.Prototypes;
 
 namespace Content.Goobstation.Shared.StrangeMood;
 
+/// <summary>
+/// Goobstation - strange mood, Dwarf Fortress style.
+/// A mob periodically rolls a chance to enter a strange mood: while the mood is active
+/// it must craft a specific item picked from <see cref="VariantsToMake"/>.
+/// The mood ends when the mob crafts exactly that item; there is no timeout.
+/// The component is not networked, so the system handling it is server-side only.
+/// </summary>
 [RegisterComponent/*, NetworkedComponent*/]
 public sealed partial class StrangeMoodComponent : Component
 {
@@ -27,9 +33,10 @@ public sealed partial class StrangeMoodComponent : Component
     public float HallucinationMultiplier = 0;
 
     /// <summary>
-    /// What prototype we consider as hallucinations
+    /// What status effect prototype we consider as hallucinations
     /// </summary>
-    public ProtoId<EntityPrototype> HallucinationID = "StatusEffectSeeingRainbow";
+    [DataField]
+    public EntProtoId HallucinationID = "StatusEffectSeeingRainbow";
 
     /// <summary>
     /// How often we want to update
@@ -41,13 +48,14 @@ public sealed partial class StrangeMoodComponent : Component
     /// When we want to update next time
     /// </summary>
     [DataField]
-    public TimeSpan NextUpdate = 0;
+    public TimeSpan NextUpdate = TimeSpan.Zero;
 
     /// <summary>
-    /// What we want to spawn when component added or when entity spawned with it, usually it would be some drug to stop strange mood
+    /// What we want to spawn when component added or when entity spawned with it,
+    /// usually it would be some drug to stop strange mood
     /// </summary>
     [DataField]
-    public ProtoID<EntityPrototype>? SpawnWith = null;
+    public EntProtoId? SpawnWith = null;
 
     /// <summary>
     /// List of possible goals to make items when strange mood started

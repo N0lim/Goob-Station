@@ -124,6 +124,11 @@
   name: Urist McHands
   parent: BaseMobHuman
   id: MobHuman
+  # <Goobstation>
+  components:
+  - type: StrangeMood
+    variantsToMake: StrangeMoodVariants
+  # </Goobstation>
   
 #Syndie
 - type: entity
