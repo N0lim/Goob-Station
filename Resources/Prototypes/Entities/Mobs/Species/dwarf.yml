@@ -120,6 +120,11 @@
   - type: InnateMiningScannerViewer # Frontier
     pingSound: null
     viewRange: 3 # Goob value
+  # <Goobstation>
+  # Strange mood: dwarves only - not humans or other species.
+  - type: StrangeMood
+    variantsToMake: StrangeMoodVariants
+  # </Goobstation>
 
 - type: entity
   parent: BaseSpeciesDummy
