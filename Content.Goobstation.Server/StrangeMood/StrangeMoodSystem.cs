@@ -113,6 +113,10 @@ public sealed partial class StrangeMoodSystem : EntitySystem
         comp.IsActive = false;
         comp.ActiveToMake = null;
 
+        // Goobstation: the crafted item gets strange mood bonuses
+        // (increased melee damage, faster do-afters).
+        EnsureComp<StrangeMoodItemBonusComponent>(args.Entity);
+
         _popup.PopupEntity(Loc.GetString("strange-mood-end", ("item", resultName)), ent, ent);
         Log.Info($"Strange mood of {ToPrettyString(ent)} satisfied by making {resultProto} ({resultName}).");
     }

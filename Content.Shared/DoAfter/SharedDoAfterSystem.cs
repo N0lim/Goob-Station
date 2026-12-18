@@ -339,6 +339,10 @@ public abstract partial class SharedDoAfterSystem : EntitySystem
         {
             var delayMultiplierEv = new GetDoAfterDelayMultiplierEvent();
             RaiseLocalEvent(args.User, delayMultiplierEv);
+            // Goobstation: also raise on the used item so item-based bonuses
+            // (e.g. strange mood crafted tools) can modify the delay.
+            if (args.Used is { } used && used != args.User)
+                RaiseLocalEvent(used, delayMultiplierEv);
             args.Delay *= delayMultiplierEv.Multiplier;
         }
         // Goobstation end
