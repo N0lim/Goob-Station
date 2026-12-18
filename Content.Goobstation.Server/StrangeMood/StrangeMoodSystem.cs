@@ -14,7 +14,7 @@ using Robust.Shared.Random;
 namespace Content.Goobstation.Server.StrangeMood;
 
 /// <summary>
-/// Goobstation - strange mood system (Dwarf Fortress style), server-side only.
+/// Strange mood system (Dwarf Fortress style), server-side only.
 /// <see cref="StrangeMoodComponent"/> is not networked, so this system never runs clientside.
 /// Every <see cref="StrangeMoodComponent.UpdateRate"/> a mob rolls <see cref="StrangeMoodComponent.Probability"/>
 /// (plus <see cref="StrangeMoodComponent.HallucinationMultiplier"/> if it has the hallucination status effect)
@@ -113,7 +113,7 @@ public sealed partial class StrangeMoodSystem : EntitySystem
         comp.IsActive = false;
         comp.ActiveToMake = null;
 
-        // Goobstation: the crafted item gets strange mood bonuses
+        // The crafted item gets strange mood bonuses
         // (increased melee damage, faster do-afters).
         EnsureComp<StrangeMoodItemBonusComponent>(args.Entity);
 

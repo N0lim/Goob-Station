@@ -2,11 +2,9 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-# <Goobstation>
 # Strange mood (Dwarf Fortress style): the weighted list of construction recipes
 # a mob may randomly pick as its mood goal. Add or remove entries as needed;
 # weights are arbitrary and relative.
-# </Goobstation>
 - type: weightedRandomConstruction
   id: StrangeMoodVariants
   weights:

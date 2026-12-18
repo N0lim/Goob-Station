@@ -1,7 +1,7 @@
 namespace Content.Goobstation.Shared.StrangeMood;
 
 /// <summary>
-/// Goobstation - bonus applied to items crafted during a strange mood.
+/// Bonus applied to items crafted during a strange mood.
 /// Attached by the strange mood system when the mob finishes its goal item.
 /// The bonuses are inert for items that don't use them: the melee multiplier
 /// only affects items that deal melee damage, and the do-after multiplier

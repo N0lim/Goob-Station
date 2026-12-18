@@ -4,7 +4,7 @@ using Content.Shared.Weapons.Melee.Events;
 namespace Content.Goobstation.Shared.StrangeMood;
 
 /// <summary>
-/// Goobstation - applies the strange mood item bonuses:
+/// Applies the strange mood item bonuses:
 /// increased melee damage and faster do-afters when using the item.
 /// Both handlers are inert for items that don't use them, so the component
 /// can be attached to any crafted item.

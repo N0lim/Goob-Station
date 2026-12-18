@@ -5,7 +5,7 @@ using Robust.Shared.Prototypes;
 namespace Content.Goobstation.Shared.StrangeMood;
 
 /// <summary>
-/// Goobstation - strange mood, Dwarf Fortress style.
+/// Strange mood, Dwarf Fortress style.
 /// A mob periodically rolls a chance to enter a strange mood: while the mood is active
 /// it must craft a specific item picked from <see cref="VariantsToMake"/>.
 /// The mood ends when the mob crafts exactly that item; there is no timeout.
