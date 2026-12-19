@@ -1,3 +1,4 @@
+using Content.Shared.Chemistry.Reagent;
 using Content.Shared.Construction.Prototypes;
 using Content.Shared.Random;
 using Robust.Shared.Prototypes;
@@ -56,6 +57,21 @@ public sealed partial class StrangeMoodComponent : Component
     /// </summary>
     [DataField]
     public EntProtoId? SpawnWith = null;
+
+    /// <summary>
+    /// Reagent that stops and prevents the strange mood once it is present
+    /// in the mob's bloodstream in enough quantity (see <see cref="CureThreshold"/>).
+    /// Haloperidol is the canonical cure.
+    /// </summary>
+    [DataField]
+    public ProtoId<ReagentPrototype>? CureReagentId = null;
+
+    /// <summary>
+    /// How many units of <see cref="CureReagentId"/> must be in the bloodstream
+    /// for the strange mood to be stopped / prevented.
+    /// </summary>
+    [DataField]
+    public float CureThreshold = 15f;
 
     /// <summary>
     /// List of possible goals to make items when strange mood started

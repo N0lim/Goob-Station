@@ -124,6 +124,9 @@
   # Strange mood: dwarves only - not humans or other species.
   - type: StrangeMood
     variantsToMake: StrangeMoodVariants
+    # Haloperidol in the bloodstream stops and prevents the strange mood.
+    cureReagentId: Haloperidol
+    cureThreshold: 15
   # </Goobstation>
 
 - type: entity

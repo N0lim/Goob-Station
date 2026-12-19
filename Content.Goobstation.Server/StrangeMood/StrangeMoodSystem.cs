@@ -1,5 +1,8 @@
 using Content.Goobstation.Common.Construction;
 using Content.Goobstation.Shared.StrangeMood;
+using Content.Shared.Body.Components;
+using Content.Shared.Chemistry.EntitySystems;
+using Content.Shared.Chemistry.Reagent;
 using Content.Shared.Construction;
 using Content.Shared.Construction.NodeEntities;
 using Content.Shared.Construction.Prototypes;
@@ -24,6 +27,7 @@ namespace Content.Goobstation.Server.StrangeMood;
 public sealed partial class StrangeMoodSystem : EntitySystem
 {
     [Dependency] private readonly InventorySystem _inventory = default!;
+    [Dependency] private readonly SharedSolutionContainerSystem _solution = default!;
     [Dependency] private readonly StatusEffectsSystem _statusEffects = default!;
     [Dependency] private readonly SharedPopupSystem _popup = default!;
     [Dependency] private readonly IPrototypeManager _proto = default!;
@@ -50,6 +54,14 @@ public sealed partial class StrangeMoodSystem : EntitySystem
         var query = EntityQueryEnumerator<StrangeMoodComponent>();
         while (query.MoveNext(out var uid, out var comp))
         {
+            // A cure reagent in the bloodstream stops an active mood and prevents a new one.
+            if (comp.CureReagentId is not null && HasEnoughCure(uid, comp))
+            {
+                if (comp.IsActive)
+                    StopMood(uid, comp);
+                continue;
+            }
+
             // A mood lasts until the desired item is made - no timeout.
             if (comp.IsActive)
                 continue;
@@ -67,6 +79,37 @@ public sealed partial class StrangeMoodSystem : EntitySystem
             if (_random.Prob(chance))
                 StartMood(uid, comp);
         }
+    }
+
+    /// <summary>
+    /// Returns true if the mob has at least <see cref="StrangeMoodComponent.CureThreshold"/>
+    /// units of <see cref="StrangeMoodComponent.CureReagentId"/> in its bloodstream.
+    /// </summary>
+    private bool HasEnoughCure(EntityUid uid, StrangeMoodComponent comp)
+    {
+        if (!TryComp<BloodstreamComponent>(uid, out var bloodstream))
+            return false;
+
+        if (!_solution.ResolveSolution(uid, bloodstream.BloodSolutionName, ref bloodstream.BloodSolution, out var chemSolution))
+            return false;
+
+        if (!comp.CureReagentId.HasValue)
+            return false;
+
+        var reagentId = new ReagentId(comp.CureReagentId.Value, null);
+        return chemSolution.TryGetReagentQuantity(reagentId, out var amount) && amount.Float() >= comp.CureThreshold;
+    }
+
+    /// <summary>
+    /// Stops an active strange mood (the dwarf was given a cure reagent).
+    /// </summary>
+    private void StopMood(EntityUid uid, StrangeMoodComponent comp)
+    {
+        comp.IsActive = false;
+        comp.ActiveToMake = null;
+
+        _popup.PopupEntity(Loc.GetString("strange-mood-cured"), uid, uid);
+        Log.Info($"Strange mood of {ToPrettyString(uid)} stopped by cure reagent.");
     }
 
     /// <summary>
