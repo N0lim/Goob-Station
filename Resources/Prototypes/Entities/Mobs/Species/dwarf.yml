@@ -124,6 +124,9 @@
   # Strange mood: dwarves only - not humans or other species.
   - type: StrangeMood
     variantsToMake: StrangeMoodVariants
+    # Seeing rainbows (e.g. from narcotics/drugs) raises the mood chance:
+    # +0.005/s on top of the ~1/1800/s base is roughly a 10x increase.
+    hallucinationMultiplier: 0.005
     # Haloperidol in the bloodstream stops and prevents the strange mood.
     cureReagentId: Haloperidol
     cureThreshold: 15
