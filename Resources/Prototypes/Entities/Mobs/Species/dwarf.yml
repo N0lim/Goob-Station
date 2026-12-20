@@ -130,6 +130,9 @@
     # Haloperidol in the bloodstream stops and prevents the strange mood.
     cureReagentId: Haloperidol
     cureThreshold: 15
+    # Spawn a haloperidol pill in the dwarf's inventory (backpack/pockets/hands)
+    # so they carry the cure when the strange mood strikes.
+    spawnWith: PillHaloperidol
   # </Goobstation>
 
 - type: entity

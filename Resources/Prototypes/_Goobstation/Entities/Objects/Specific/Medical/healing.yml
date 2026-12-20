@@ -191,6 +191,41 @@
     - id: PillIbuprofen
       amount: 15
 
+# Cure reagent for the dwarf strange mood: 15u in the bloodstream stops and
+# prevents the mood (see StrangeMoodComponent.CureThreshold). One pill = one cure.
+- type: entity
+  name: pill
+  suffix: Haloperidol 15u
+  parent: Pill
+  id: PillHaloperidol
+  components:
+  - type: Pill
+    pillType: 6
+  - type: Sprite
+    state: pill6
+  - type: Label
+    currentLabel: haloperidol 15u
+  - type: SolutionContainerManager
+    solutions:
+      food:
+        maxVol: 20
+        reagents:
+        - ReagentId: Haloperidol
+          Quantity: 15 # exactly the cure threshold
+
+- type: entity
+  name: pill canister
+  parent: PillCanister
+  id: PillCanisterHaloperidol
+  suffix: Haloperidol 15u, 15
+  components:
+  - type: Label
+    currentLabel: haloperidol 15u
+  - type: StorageFill
+    contents:
+    - id: PillHaloperidol
+      amount: 15
+
 - type: entity
   parent: PrefilledSyringe
   name: syringe
