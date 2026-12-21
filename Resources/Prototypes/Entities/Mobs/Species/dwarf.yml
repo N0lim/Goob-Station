@@ -127,9 +127,10 @@
     # Seeing rainbows (e.g. from narcotics/drugs) raises the mood chance:
     # +0.005/s on top of the ~1/1800/s base is roughly a 10x increase.
     hallucinationMultiplier: 0.005
-    # Haloperidol in the bloodstream stops and prevents the strange mood.
-    cureReagentId: Haloperidol
-    cureThreshold: 15
+    # Haloperidol applies StatusEffectStrangeMoodCure (via its own metabolism entity
+    # effect); while that effect is active the strange mood is stopped and prevented.
+    # The substance is NOT referenced here - only the cure effect.
+    cureEffectId: StatusEffectStrangeMoodCure
     # Spawn a haloperidol pill in the dwarf's inventory (backpack/pockets/hands)
     # so they carry the cure when the strange mood strikes.
     spawnWith: PillHaloperidol

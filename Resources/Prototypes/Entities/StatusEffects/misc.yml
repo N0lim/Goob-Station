@@ -79,6 +79,14 @@
   components:
   - type: SeeingRainbowsStatusEffect
 
+# Strange mood cure: applied by haloperidol's metabolism entity effect. While this
+# effect is active on a mob, the StrangeMood system stops and prevents the mood.
+# Pure marker - no behavior component; the StrangeMood system just checks for it.
+- type: entity
+  parent: MobStatusEffectBase
+  id: StatusEffectStrangeMoodCure
+  name: strange mood cure
+
 # Causes your vision to become blurry and gives me a headache.
 - type: entity
   parent: MobStatusEffectDebuff

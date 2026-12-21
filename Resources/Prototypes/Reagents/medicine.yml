@@ -1939,6 +1939,13 @@
         effectProto: StatusEffectSeeingRainbow
         time: 10.0
         type: Remove
+      # Cure for the dwarf strange mood: applies a marker status effect that the
+      # StrangeMood system checks. Haloperidol (the substance) is applied here; the
+      # mood system only knows the effect, never the reagent.
+      - !type:ModifyStatusEffect
+        effectProto: StatusEffectStrangeMoodCure
+        time: 30
+        type: Add
       - !type:AdjustReagent
         reagent: Desoxyephedrine
         amount: -3.0
