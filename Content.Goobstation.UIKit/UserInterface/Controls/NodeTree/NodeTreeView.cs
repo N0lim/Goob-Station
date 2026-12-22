@@ -32,13 +32,23 @@ public sealed class NodeTreeView : Control
 
     public void AddNode(Control node, Vector2 position)
     {
-        _placements[node] = new Placement(position, true);
+        _placements[node] = new Placement(position, true, false);
+        AddChild(node);
+    }
+
+    /// <summary>
+    /// Adds a node whose position is computed later by <see cref="AutoLayout"/> from the edge graph,
+    /// instead of being placed manually.
+    /// </summary>
+    public void AddNode(Control node)
+    {
+        _placements[node] = new Placement(Vector2.Zero, true, true);
         AddChild(node);
     }
 
     public void AddDecoration(Control control, Vector2 position)
     {
-        _placements[control] = new Placement(position, false);
+        _placements[control] = new Placement(position, false, false);
         AddChild(control);
     }
 
@@ -47,6 +57,55 @@ public sealed class NodeTreeView : Control
         var edge = new NodeTreeEdge(from, to) { Color = EdgeColor };
         _edges.Add(edge);
         return edge;
+    }
+
+    /// <summary>
+    /// Computes positions for every auto-placed node from the edge graph, in the spirit of graphviz'
+    /// <c>dot</c>: nodes are layered by dependency depth, edges spanning multiple ranks are routed
+    /// through dummy nodes, and crossings are minimized. Nodes added with an explicit position keep
+    /// theirs. Call once after all nodes and edges have been added.
+    /// </summary>
+    public void AutoLayout()
+    {
+        var autoNodes = new List<Control>();
+        foreach (var child in Children)
+        {
+            if (_placements.TryGetValue(child, out var placement) && placement.Auto)
+                autoNodes.Add(child);
+        }
+
+        if (autoNodes.Count == 0)
+            return;
+
+        var index = new Dictionary<Control, int>(autoNodes.Count);
+        for (var i = 0; i < autoNodes.Count; i++)
+            index[autoNodes[i]] = i;
+
+        // Edges touching non-auto controls (decorations) fall back to plain elbows.
+        var graphEdges = new List<(int From, int To)>(_edges.Count);
+        var edgeGraphIndex = new int[_edges.Count];
+        for (var i = 0; i < _edges.Count; i++)
+        {
+            var edge = _edges[i];
+            if (index.TryGetValue(edge.From, out var from) && index.TryGetValue(edge.To, out var to))
+            {
+                edgeGraphIndex[i] = graphEdges.Count;
+                graphEdges.Add((from, to));
+            }
+            else
+                edgeGraphIndex[i] = -1;
+        }
+
+        var result = NodeTreeLayout.Compute(autoNodes.Count, graphEdges);
+
+        for (var i = 0; i < autoNodes.Count; i++)
+            _placements[autoNodes[i]] = new Placement(result.NodePositions[i], true, true);
+
+        for (var i = 0; i < _edges.Count; i++)
+            _edges[i].Waypoints = edgeGraphIndex[i] >= 0 ? result.EdgeWaypoints[edgeGraphIndex[i]] : null;
+
+        InvalidateMeasure();
+        InvalidateArrange();
     }
 
     public void Clear()
@@ -107,12 +166,29 @@ public sealed class NodeTreeView : Control
         base.Draw(handle);
 
         var thickness = MathF.Max(1f, EdgeThickness * UIScale * _zoom);
+        // Draw works in physical pixels (PixelCenter is physical), while _pan and Size are virtual.
+        var origin = (Size / 2 + _pan) * UIScale;
         foreach (var edge in _edges)
         {
             if (!edge.From.Visible || !edge.To.Visible)
                 continue;
 
-            DrawElbow(handle, PixelCenter(edge.From), PixelCenter(edge.To), thickness, edge.Color);
+            var previous = PixelCenter(edge.From);
+            if (edge.Waypoints is not { Count: > 0 })
+            {
+                DrawElbow(handle, previous, PixelCenter(edge.To), thickness, edge.Color);
+                continue;
+            }
+
+            // Multi-rank edges bend at dummy-node positions instead of cutting across whole ranks.
+            foreach (var waypoint in edge.Waypoints)
+            {
+                var next = origin + waypoint * Spacing * _zoom * UIScale;
+                DrawElbow(handle, previous, next, thickness, edge.Color);
+                previous = next;
+            }
+
+            DrawElbow(handle, previous, PixelCenter(edge.To), thickness, edge.Color);
         }
     }
 
@@ -197,7 +273,7 @@ public sealed class NodeTreeView : Control
         _dragging = false;
     }
 
-    private readonly record struct Placement(Vector2 Position, bool Scaled);
+    private readonly record struct Placement(Vector2 Position, bool Scaled, bool Auto);
 }
 
 public sealed class NodeTreeEdge(Control from, Control to)
@@ -205,4 +281,11 @@ public sealed class NodeTreeEdge(Control from, Control to)
     public readonly Control From = from;
     public readonly Control To = to;
     public Color Color;
+
+    /// <summary>
+    /// Routing waypoints in grid units (the same space as node positions), computed by
+    /// <see cref="NodeTreeView.AutoLayout"/> for edges spanning multiple ranks. Null means the edge is
+    /// drawn as a plain elbow between the two node centers.
+    /// </summary>
+    public IReadOnlyList<Vector2>? Waypoints;
 }

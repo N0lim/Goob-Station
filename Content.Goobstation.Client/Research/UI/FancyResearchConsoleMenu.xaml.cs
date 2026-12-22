@@ -108,7 +108,7 @@ public sealed partial class FancyResearchConsoleMenu : FancyWindow
             var node = new NodeTreeButton();
             node.Icon.Texture = _sprite.Frame0(proto.Icon);
             node.OnPressed += _ => SelectTech(proto, _researches.GetValueOrDefault(proto.ID, ResearchAvailability.Unavailable));
-            TechTree.AddNode(node, (Vector2) proto.Position);
+            TechTree.AddNode(node);
             _nodes[id] = node;
         }
 
@@ -124,6 +124,9 @@ public sealed partial class FancyResearchConsoleMenu : FancyWindow
             }
         }
 
+        // Positions come from the edge graph (layered graph drawing, graphviz-style) instead of the
+        // manually authored `position` field.
+        TechTree.AutoLayout();
         TechTree.Recenter();
     }
 
